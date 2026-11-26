@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useActionState, useRef, useState } from "react";
-import { AlertCircle, Eye, EyeOff, Loader2, MailCheck } from "lucide-react";
+import { flushSync } from "react-dom";
+import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { signIn, signUp, type AuthFormState } from "./actions";
+import { VerifyCode } from "./verify-code";
 
 type Mode = "signin" | "signup";
 
@@ -22,7 +24,7 @@ const copy = {
   },
   signup: {
     title: "Create your account",
-    subtitle: "Start asking about Hyundai models in under a minute.",
+    subtitle: "We'll email you a verification code to confirm your address.",
     submit: "Create account",
     pending: "Creating account…",
     switchText: "Already have an account?",
@@ -46,31 +48,36 @@ export function AuthForm({
   const [state, formAction, pending] = useActionState<AuthFormState, FormData>(action, {
     error: initialError,
   });
-  const [showPassword, setShowPassword] = useState(false);
-  const emailRef = useRef<HTMLInputElement>(null);
-  const passwordRef = useRef<HTMLInputElement>(null);
+  // Controlled fields: React resets uncontrolled fields after every form action, which
+  // would wipe the passwords whenever the server returns an error.
+  const [email, setEmail] = useState(state.email ?? "");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
   const t = copy[mode];
 
-  if (state.message) {
+  // Step 2: the emailed code. "Use a different email" returns to the form for that address.
+  const [changedEmailFor, setChangedEmailFor] = useState<string | null>(null);
+  if (state.verifyEmail && changedEmailFor !== state.verifyEmail) {
     return (
-      <div className="space-y-4 text-center">
-        <span className="mx-auto grid size-12 place-items-center rounded-full bg-accent text-accent-foreground">
-          <MailCheck className="size-6" aria-hidden />
-        </span>
-        <h2 className="text-xl font-semibold tracking-tight">Check your email</h2>
-        <p className="text-sm text-muted-foreground">{state.message}</p>
-        <Button variant="outline" className="w-full" nativeButton={false} render={<Link href="/login" />}>
-          Back to sign in
-        </Button>
-      </div>
+      <VerifyCode
+        key={state.verifyEmail}
+        email={state.verifyEmail}
+        next={next}
+        message={state.message}
+        onChangeEmail={() => setChangedEmailFor(state.verifyEmail!)}
+      />
     );
   }
 
   const fillDemo = () => {
-    if (!demo || !emailRef.current || !passwordRef.current) return;
-    emailRef.current.value = demo.email;
-    passwordRef.current.value = demo.password;
-    emailRef.current.form?.requestSubmit();
+    if (!demo) return;
+    // Commit the values to the inputs before submitting the form.
+    flushSync(() => {
+      setEmail(demo.email);
+      setPassword(demo.password);
+    });
+    formRef.current?.requestSubmit();
   };
 
   return (
@@ -88,19 +95,19 @@ export function AuthForm({
         </div>
       )}
 
-      <form action={formAction} className="mt-6 space-y-4" noValidate>
+      <form ref={formRef} action={formAction} className="mt-6 space-y-4" noValidate>
         {next && <input type="hidden" name="next" value={next} />}
 
         <Field id="email" label="Email" error={state.fieldErrors?.email}>
           <Input
-            ref={emailRef}
             id="email"
             name="email"
             type="email"
             autoComplete="email"
             inputMode="email"
             placeholder="you@example.com"
-            defaultValue={state.email}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
             aria-invalid={!!state.fieldErrors?.email || undefined}
             aria-describedby={state.fieldErrors?.email ? "email-error" : undefined}
             className="h-10"
@@ -114,42 +121,27 @@ export function AuthForm({
           error={state.fieldErrors?.password}
           hint={mode === "signup" ? "At least 8 characters, with a letter and a number." : undefined}
         >
-          <div className="relative">
-            <Input
-              ref={passwordRef}
-              id="password"
-              name="password"
-              type={showPassword ? "text" : "password"}
-              autoComplete={mode === "signin" ? "current-password" : "new-password"}
-              aria-invalid={!!state.fieldErrors?.password || undefined}
-              aria-describedby={
-                state.fieldErrors?.password ? "password-error" : mode === "signup" ? "password-hint" : undefined
-              }
-              className="h-10 pr-10"
-              required
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword((s) => !s)}
-              className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-r-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-              aria-label={showPassword ? "Hide password" : "Show password"}
-            >
-              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-            </button>
-          </div>
+          <PasswordInput
+            id="password"
+            value={password}
+            onChange={setPassword}
+            autoComplete={mode === "signin" ? "current-password" : "new-password"}
+            invalid={!!state.fieldErrors?.password}
+            describedBy={state.fieldErrors?.password ? "password-error" : mode === "signup" ? "password-hint" : undefined}
+            label="password"
+          />
         </Field>
 
         {mode === "signup" && (
           <Field id="confirmPassword" label="Confirm password" error={state.fieldErrors?.confirmPassword}>
-            <Input
+            <PasswordInput
               id="confirmPassword"
-              name="confirmPassword"
-              type={showPassword ? "text" : "password"}
+              value={confirmPassword}
+              onChange={setConfirmPassword}
               autoComplete="new-password"
-              aria-invalid={!!state.fieldErrors?.confirmPassword || undefined}
-              aria-describedby={state.fieldErrors?.confirmPassword ? "confirmPassword-error" : undefined}
-              className="h-10"
-              required
+              invalid={!!state.fieldErrors?.confirmPassword}
+              describedBy={state.fieldErrors?.confirmPassword ? "confirmPassword-error" : undefined}
+              label="confirm password"
             />
           </Field>
         )}
@@ -175,6 +167,52 @@ export function AuthForm({
           {t.switchLink}
         </Link>
       </p>
+    </div>
+  );
+}
+
+/** Password field with its own show/hide button. */
+function PasswordInput({
+  id,
+  value,
+  onChange,
+  autoComplete,
+  invalid,
+  describedBy,
+  label,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: string;
+  invalid: boolean;
+  describedBy?: string;
+  label: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative">
+      <Input
+        id={id}
+        name={id}
+        type={visible ? "text" : "password"}
+        autoComplete={autoComplete}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        className="h-10 pr-10"
+        required
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-r-lg text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        aria-label={visible ? `Hide ${label}` : `Show ${label}`}
+        aria-pressed={visible}
+      >
+        {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+      </button>
     </div>
   );
 }

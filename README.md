@@ -23,6 +23,7 @@ An AI automotive consultant for Hyundai cars, built on **retrieval-augmented gen
 - [Run it locally](#run-it-locally)
 - [Environment variables](#environment-variables)
 - [Scripts](#scripts)
+- [Email verification setup](#email-verification-setup)
 - [Deploy to Vercel](#deploy-to-vercel)
 - [Limitations and notes](#limitations-and-notes)
 
@@ -31,7 +32,7 @@ An AI automotive consultant for Hyundai cars, built on **retrieval-augmented gen
 ## Features
 
 **Authentication**
-- Email and password sign-up and sign-in (Supabase Auth). Accounts are ready immediately; there's no email verification step.
+- Email and password sign-up and sign-in (Supabase Auth). Sign-up verifies the email address with an **emailed code** (8 digits by default): the user enters it on the next screen and the account is created and signed in. There's a 60-second resend timer, and unverified accounts get a fresh code at login.
 - Every page and API route requires a signed-in user. A signed-out visitor is redirected to the login page, and signed-out API calls get a `401`.
 - An optional demo account for reviewers, filled in by one click on the sign-in page.
 
@@ -268,6 +269,8 @@ Every variable is also documented in [`hyundai-assistant/.env.example`](hyundai-
 | `SUPABASE_DB_URL` | Migrations only | Supabase → **Connect** → Session pooler → URI |
 | `SUPABASE_DB_PASSWORD` | Migrations only | Your database password (avoids URL-encoding problems) |
 | `NEXT_PUBLIC_DEMO_EMAIL` / `NEXT_PUBLIC_DEMO_PASSWORD` | No | Written by `npm run demo:user`. **Visible to anyone** on the sign-in page. |
+| `NEXT_PUBLIC_EMAIL_OTP_LENGTH` | No | Code length, matching Supabase's "Email OTP length" setting. Default `8`. |
+| `AUTH_EMAIL_OTP` | No | Default `true` (sign-up needs the emailed code). Set `false` to create accounts instantly without email. |
 
 `.env.local` is git-ignored. Never commit real keys.
 
@@ -288,6 +291,27 @@ Run these from `hyundai-assistant/`.
 
 ---
 
+## Email verification setup
+
+Sign-up sends a verification code (8 digits by default) through Supabase Auth. Supabase's built-in email service **only delivers to members of your Supabase team, and only 2 emails per hour**. To send codes to everyone, do this once in the Supabase dashboard:
+
+1. **Add a custom SMTP sender:** Authentication → Emails → **SMTP Settings** → enable custom SMTP. Any provider works, for example:
+   - **Gmail:** host `smtp.gmail.com`, port `465`, your Gmail address, and an [App Password](https://myaccount.google.com/apppasswords) (needs 2-step verification).
+   - **Brevo** (free tier, no domain needed) or **Resend** (needs a verified domain).
+2. **Put the code in the email:** Authentication → Emails → **Templates** → **Confirm signup**. Replace the body with something like:
+   ```html
+   <h2>Your Hyundai Assistant verification code</h2>
+   <p>Enter this code to create your account:</p>
+   <p style="font-size:28px;font-weight:bold;letter-spacing:6px">{{ .Token }}</p>
+   <p>The code expires in 1 hour. If you didn't sign up, ignore this email.</p>
+   ```
+3. **Keep "Confirm email" on:** Authentication → Sign In / Providers → Email.
+4. Optional: raise the email limit under Authentication → **Rate Limits** (custom SMTP starts at 30 emails per hour).
+
+Until SMTP is set up, sign-up shows a clear message, and reviewers can still use the **demo account**, which is already verified. To skip verification entirely, set `AUTH_EMAIL_OTP=false`.
+
+---
+
 ## Deploy to Vercel
 
 1. Import the GitHub repository into Vercel.
@@ -303,5 +327,5 @@ Run these from `hyundai-assistant/`.
 - **Answers are only as good as the brochures.** Prices, mileage and on-road costs are usually not printed in brochures, so the assistant will say they're missing.
 - **Gemini free tier.** Each model allows a small number of requests per day, and models are sometimes overloaded. The app falls back across models automatically, but heavy use can still hit the daily limit, which resets at midnight Pacific time. Enabling billing on the Google AI Studio project removes these limits.
 - **Brochures:** up to 50 MB and 80 pages each.
-- **No email verification.** Sign-up creates the account immediately, which is convenient for a demo. A basic per-IP throttle limits automated sign-ups.
+- **Email verification** needs custom SMTP in Supabase (see [Email verification setup](#email-verification-setup)). A basic per-IP throttle also limits automated sign-ups.
 - **Security:** Row Level Security protects every table, the Supabase secret key is only used on the server, and the brochure processor's self-calls are HMAC-signed.
