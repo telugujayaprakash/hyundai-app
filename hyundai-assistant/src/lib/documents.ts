@@ -17,10 +17,11 @@ export type BrochureDocument = {
   updated_at: string;
   processed_at: string | null;
   lease_until: string | null;
+  cover_path: string | null;
 };
 
 export const DOCUMENT_COLUMNS =
-  "id,title,file_name,file_size_bytes,vehicle_model,status,status_message,page_count,pages_processed,chunk_count,uploaded_by,created_at,updated_at,processed_at,lease_until";
+  "id,title,file_name,file_size_bytes,vehicle_model,status,status_message,page_count,pages_processed,chunk_count,uploaded_by,created_at,updated_at,processed_at,lease_until,cover_path";
 
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 

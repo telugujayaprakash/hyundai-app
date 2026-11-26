@@ -11,7 +11,7 @@ const nextConfig: NextConfig = {
       },
     },
   },
-  serverExternalPackages: ["unpdf"],
+  serverExternalPackages: ["unpdf", "@napi-rs/canvas"],
 };
 
 export default nextConfig;

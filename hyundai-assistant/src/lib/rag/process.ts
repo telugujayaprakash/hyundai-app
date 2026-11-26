@@ -8,6 +8,7 @@ import { GeminiConfigError } from "@/lib/ai/gemini";
 import { normalizeVehicleModel } from "@/lib/vehicles";
 import { chunkPages } from "./chunk";
 import { countPages, extractPages, extractPlainText } from "./extract";
+import { renderCover, saveCover } from "./cover";
 
 export const MAX_PAGES = 80;
 const LEASE_MS = 6 * 60_000;
@@ -24,6 +25,7 @@ type DocRow = {
   page_count: number | null;
   pages_processed: number;
   attempts: number;
+  cover_path: string | null;
 };
 
 export type ProcessResult =
@@ -49,7 +51,7 @@ export async function processDocument(documentId: string, deadline: number): Pro
     .eq("id", documentId)
     .in("status", ["uploaded", "processing"])
     .or(`lease_until.is.null,lease_until.lt.${now.toISOString()}`)
-    .select("id,title,file_name,storage_path,vehicle_model,status,page_count,pages_processed,attempts")
+    .select("id,title,file_name,storage_path,vehicle_model,status,page_count,pages_processed,attempts,cover_path")
     .maybeSingle<DocRow>();
 
   if (claimError) throw claimError;
@@ -83,6 +85,13 @@ export async function processDocument(documentId: string, deadline: number): Pro
       pdf = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
     } catch {
       throw new PermanentError("This PDF couldn't be opened — it may be corrupted or password-protected.");
+    }
+
+    // Cover image for the Brochures page (page 1). Cosmetic — never fails processing.
+    if (!doc.cover_path) {
+      await renderCover(bytes)
+        .then((image) => saveCover(db, doc.id, image))
+        .catch((e) => console.warn(`[process] ${doc.id} cover skipped:`, (e as Error).message));
     }
 
     const pageCount = doc.page_count ?? (await countPages(bytes));

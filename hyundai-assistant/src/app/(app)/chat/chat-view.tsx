@@ -39,14 +39,22 @@ const SUGGESTIONS = [
 export function ChatView({
   conversationId: initialId,
   initialMessages,
+  embedded = false,
+  initialInput,
+  onConversationId,
 }: {
   conversationId: string | null;
   initialMessages: ChatMessage[];
+  /** Compact mode for the floating chat panel: no page chrome, URL left alone. */
+  embedded?: boolean;
+  /** Pre-filled question (e.g. "Tell me about the Hyundai i20"). */
+  initialInput?: string;
+  onConversationId?: (id: string) => void;
 }) {
   const { upsertConversation } = useChat();
   const [conversationId, setConversationId] = useState(initialId);
   const [messages, setMessages] = useState<UiMessage[]>(initialMessages);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initialInput ?? "");
   const [busy, setBusy] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -126,8 +134,9 @@ export function ChatView({
         case "start":
           if (!conversationId) {
             setConversationId(event.conversationId);
-            // Update the URL without remounting this view mid-stream.
-            window.history.replaceState(null, "", `/chat/${event.conversationId}`);
+            // Update the URL without remounting this view mid-stream (full page only).
+            if (!embedded) window.history.replaceState(null, "", `/chat/${event.conversationId}`);
+            onConversationId?.(event.conversationId);
           }
           upsertConversation({ id: event.conversationId, title: event.title, updated_at: new Date().toISOString() });
           break;
@@ -152,6 +161,8 @@ export function ChatView({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Mobile: open the conversation list */}
+      {!embedded && (
+      <>
       <div className="flex items-center gap-2 border-b px-3 py-2 lg:hidden">
         <Button variant="ghost" size="icon-sm" aria-label="Open conversations" onClick={() => setSheetOpen(true)}>
           <Menu />
@@ -166,6 +177,8 @@ export function ChatView({
           <ChatSidebar onNavigate={() => setSheetOpen(false)} />
         </SheetContent>
       </Sheet>
+      </>
+      )}
 
       <div
         ref={scrollRef}
@@ -175,9 +188,9 @@ export function ChatView({
         }}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
+        <div className={cn("mx-auto w-full max-w-3xl", embedded ? "px-4 py-4" : "px-4 py-6 sm:px-6")}>
           {messages.length === 0 ? (
-            <Welcome onPick={send} disabled={busy} />
+            <Welcome onPick={send} disabled={busy} compact={embedded} />
           ) : (
             <ol className="space-y-6" aria-live="polite">
               {messages.map((m, i) => (
@@ -206,7 +219,7 @@ export function ChatView({
           e.preventDefault();
           send(input);
         }}
-        className="border-t bg-background/95 px-4 pt-3 pb-4 sm:px-6"
+        className={cn("border-t bg-background/95", embedded ? "px-3 pt-3 pb-3" : "px-4 pt-3 pb-4 sm:px-6")}
       >
         <div className="mx-auto flex w-full max-w-3xl items-end gap-2 rounded-2xl border bg-background p-2 shadow-sm focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
           <label htmlFor="chat-input" className="sr-only">
@@ -224,7 +237,8 @@ export function ChatView({
               }
             }}
             rows={1}
-            placeholder="Ask about specs, variants, comparisons or which car suits you…"
+            autoFocus={embedded}
+            placeholder={embedded ? "Ask about any Hyundai…" : "Ask about specs, variants, comparisons or which car suits you…"}
             className="field-sizing-content max-h-48 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
           />
           {busy ? (
@@ -237,15 +251,39 @@ export function ChatView({
             </Button>
           )}
         </div>
-        <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-muted-foreground">
-          Answers come only from the uploaded brochures. Check prices and availability with a dealer.
-        </p>
+        {!embedded && (
+          <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-muted-foreground">
+            Answers come only from the uploaded brochures. Check prices and availability with a dealer.
+          </p>
+        )}
       </form>
     </div>
   );
 }
 
-function Welcome({ onPick, disabled }: { onPick: (prompt: string) => void; disabled: boolean }) {
+function Welcome({ onPick, disabled, compact = false }: { onPick: (prompt: string) => void; disabled: boolean; compact?: boolean }) {
+  if (compact) {
+    return (
+      <div className="py-2">
+        <p className="text-sm font-medium">Ask about any Hyundai with an uploaded brochure.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Answers cite the brochure page they came from.</p>
+        <div className="mt-4 space-y-2">
+          {SUGGESTIONS.map(({ icon: Icon, label, prompt }) => (
+            <button
+              key={label}
+              type="button"
+              disabled={disabled}
+              onClick={() => onPick(prompt)}
+              className="flex w-full items-start gap-2.5 rounded-lg border bg-card px-3 py-2.5 text-left text-[13px] transition-colors hover:border-primary/40 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+            >
+              <Icon className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />
+              <span className="text-foreground/90">{prompt}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col items-center py-6 text-center sm:py-12">
       <span className="grid size-12 place-items-center rounded-2xl bg-primary text-primary-foreground">
@@ -324,12 +362,19 @@ function Thinking() {
   );
 }
 
+const SOURCES_SHOWN = 4;
+
 function SourceList({ sources }: { sources: ChatSource[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const shown = expanded ? sources : sources.slice(0, SOURCES_SHOWN);
+  const hidden = sources.length - shown.length;
   return (
     <div className="mt-4">
-      <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Sources</p>
+      <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+        Sources ({sources.length})
+      </p>
       <ul className="flex flex-wrap gap-2">
-        {sources.map((s) => (
+        {shown.map((s) => (
           <li key={s.n}>
             <a
               href={sourceUrl(s)}
@@ -349,6 +394,17 @@ function SourceList({ sources }: { sources: ChatSource[] }) {
             </a>
           </li>
         ))}
+        {(hidden > 0 || expanded) && sources.length > SOURCES_SHOWN && (
+          <li>
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              className="h-full rounded-lg border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              {expanded ? "Show less" : `Show ${hidden} more`}
+            </button>
+          </li>
+        )}
       </ul>
     </div>
   );

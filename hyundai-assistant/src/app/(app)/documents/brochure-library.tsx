@@ -3,19 +3,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  CarFront,
   CheckCircle2,
   Clock,
   ExternalLink,
-  FileText,
   Loader2,
+  MessageCircle,
   MoreHorizontal,
   Pencil,
   RotateCcw,
+  Search,
   Trash2,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -32,11 +35,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { formatBytes, formatDate, formatDateTime } from "@/lib/format";
+import { formatBytes, formatDate } from "@/lib/format";
 import { isActive, type BrochureDocument } from "@/lib/documents";
 import { VEHICLE_MODELS_SORTED } from "@/lib/vehicles";
 import { documentsApi } from "./upload";
 import { UploadDialog } from "./upload-dialog";
+import { ChatWidget } from "../chat-widget";
 
 const POLL_MS = 3000;
 const STALL_MS = 20_000;
@@ -87,15 +91,28 @@ export function BrochureLibrary({
     return () => clearInterval(timer);
   }, [anyActive, refresh]);
 
-  const stats = useMemo(() => {
-    const ready = documents.filter((d) => d.status === "ready");
-    return {
-      total: documents.length,
-      ready: ready.length,
-      processing: documents.filter(isActive).length,
-      models: new Set(ready.map((d) => d.vehicle_model).filter(Boolean)).size,
-    };
-  }, [documents]);
+  const [query, setQuery] = useState("");
+  const [modelFilter, setModelFilter] = useState<string | null>(null);
+  const [chat, setChat] = useState<{ open: boolean; seed?: string; nonce: number }>({ open: false, nonce: 0 });
+
+  const models = useMemo(
+    () => [...new Set(documents.map((d) => d.vehicle_model).filter((m): m is string => !!m))].sort(),
+    [documents],
+  );
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return documents.filter(
+      (d) =>
+        (!modelFilter || d.vehicle_model === modelFilter) &&
+        (!q || d.title.toLowerCase().includes(q) || (d.vehicle_model ?? "").toLowerCase().includes(q)),
+    );
+  }, [documents, query, modelFilter]);
+  const readyCount = documents.filter((d) => d.status === "ready").length;
+
+  const askAbout = (doc: BrochureDocument) => {
+    const name = doc.vehicle_model ? `the Hyundai ${doc.vehicle_model}` : `"${doc.title}"`;
+    setChat((c) => ({ open: true, seed: `What are the key features of ${name}?`, nonce: c.nonce + 1 }));
+  };
 
   const onUploaded = (doc: BrochureDocument) =>
     setDocuments((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)]);
@@ -113,93 +130,76 @@ export function BrochureLibrary({
   };
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+    <main className="mx-auto w-full max-w-7xl flex-1 px-4 pt-8 pb-28 sm:px-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Brochures</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            The assistant answers only from brochures listed here. The library is shared by everyone signed in.
+            {documents.length === 0
+              ? "Official Hyundai brochures the assistant answers from."
+              : `${readyCount} of ${documents.length} brochure${documents.length === 1 ? "" : "s"} ready to ask about${models.length ? ` · ${models.length} model${models.length === 1 ? "" : "s"}` : ""}`}
           </p>
         </div>
         <Button onClick={() => setUploadOpen(true)} className="h-9 self-start sm:self-auto">
-          <Upload /> Upload brochures
+          <Upload /> Upload brochure
         </Button>
       </div>
 
-      <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Brochures" value={stats.total} />
-        <Stat label="Ready" value={stats.ready} />
-        <Stat label="Processing" value={stats.processing} />
-        <Stat label="Models covered" value={stats.models} />
-      </dl>
+      {documents.length > 0 && (
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative sm:w-72">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search brochures"
+              aria-label="Search brochures"
+              className="h-9 pl-9"
+            />
+          </div>
+          {models.length > 1 && (
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by model">
+              {[null, ...models].map((m) => {
+                const active = modelFilter === m;
+                return (
+                  <button
+                    key={m ?? "all"}
+                    type="button"
+                    onClick={() => setModelFilter(m)}
+                    aria-pressed={active}
+                    className={cn(
+                      "h-8 rounded-full border px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                      active ? "border-primary bg-primary text-primary-foreground" : "bg-background text-foreground/80 hover:bg-muted",
+                    )}
+                  >
+                    {m ?? "All models"}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {documents.length === 0 ? (
         <EmptyState onUpload={() => setUploadOpen(true)} />
+      ) : visible.length === 0 ? (
+        <p className="mt-16 text-center text-sm text-muted-foreground">No brochures match your search.</p>
       ) : (
-        <div className="mt-6 overflow-hidden rounded-xl border">
-          {/* Desktop table */}
-          <table className="hidden w-full text-sm md:table">
-            <thead className="bg-muted/50 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="px-4 py-3 font-medium">Brochure</th>
-                <th className="px-4 py-3 font-medium">Model</th>
-                <th className="px-4 py-3 font-medium">Uploaded</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="w-12 px-4 py-3"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {documents.map((doc) => (
-                <tr key={doc.id} className="align-top hover:bg-muted/30">
-                  <td className="px-4 py-3">
-                    <DocTitle doc={doc} />
-                  </td>
-                  <td className="px-4 py-3">
-                    <ModelBadge model={doc.vehicle_model} active={isActive(doc)} />
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-muted-foreground" title={formatDateTime(doc.created_at)}>
-                    {formatDate(doc.created_at)}
-                  </td>
-                  <td className="px-4 py-3">
-                    <StatusCell doc={doc} />
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <RowActions
-                      doc={doc}
-                      isOwner={doc.uploaded_by === userId}
-                      onRetry={retry}
-                      onDelete={setDeleting}
-                      onEdit={setEditing}
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {/* Mobile cards */}
-          <ul className="divide-y md:hidden">
-            {documents.map((doc) => (
-              <li key={doc.id} className="space-y-3 p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <DocTitle doc={doc} />
-                  <RowActions
-                    doc={doc}
-                    isOwner={doc.uploaded_by === userId}
-                    onRetry={retry}
-                    onDelete={setDeleting}
-                    onEdit={setEditing}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
-                  <ModelBadge model={doc.vehicle_model} active={isActive(doc)} />
-                  <span>{formatDate(doc.created_at)}</span>
-                </div>
-                <StatusCell doc={doc} />
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ul className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {visible.map((doc) => (
+            <li key={doc.id}>
+              <BrochureCard
+                doc={doc}
+                isOwner={doc.uploaded_by === userId}
+                onAsk={askAbout}
+                onRetry={retry}
+                onDelete={setDeleting}
+                onEdit={setEditing}
+              />
+            </li>
+          ))}
+        </ul>
       )}
 
       <UploadDialog open={uploadOpen} onOpenChange={setUploadOpen} onUploaded={onUploaded} />
@@ -213,82 +213,163 @@ export function BrochureLibrary({
         onClose={() => setEditing(null)}
         onSaved={(doc) => setDocuments((prev) => prev.map((d) => (d.id === doc.id ? doc : d)))}
       />
+      <ChatWidget
+        open={chat.open}
+        onOpenChange={(open) => setChat((c) => ({ ...c, open }))}
+        seed={chat.seed}
+        seedNonce={chat.nonce}
+      />
     </main>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function BrochureCard({
+  doc,
+  isOwner,
+  onAsk,
+  onRetry,
+  onDelete,
+  onEdit,
+}: {
+  doc: BrochureDocument;
+  isOwner: boolean;
+  onAsk: (d: BrochureDocument) => void;
+  onRetry: (d: BrochureDocument) => void;
+  onDelete: (d: BrochureDocument) => void;
+  onEdit: (d: BrochureDocument) => void;
+}) {
+  const ready = doc.status === "ready";
   return (
-    <div className="rounded-xl border bg-card px-4 py-3">
-      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-2xl font-semibold tabular-nums">{value}</dd>
-    </div>
-  );
-}
-
-function DocTitle({ doc }: { doc: BrochureDocument }) {
-  return (
-    <div className="flex min-w-0 items-start gap-3">
-      <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
-        <FileText className="size-4" aria-hidden />
-      </span>
-      <div className="min-w-0">
-        <p className="truncate font-medium" title={doc.title}>{doc.title}</p>
-        <p className="truncate text-xs text-muted-foreground" title={doc.file_name}>
-          {doc.file_name} · {formatBytes(doc.file_size_bytes)}
-          {doc.page_count ? ` · ${doc.page_count} pages` : ""}
-        </p>
+    <article className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card transition-shadow hover:shadow-md">
+      <div className="relative aspect-[4/3] overflow-hidden bg-muted">
+        <Cover doc={doc} />
+        {doc.vehicle_model && (
+          <span className="absolute top-3 left-3 rounded-full bg-white/90 px-2.5 py-1 text-xs font-semibold text-slate-900 shadow-sm backdrop-blur">
+            {doc.vehicle_model}
+          </span>
+        )}
+        <div className="absolute top-2 right-2">
+          <CardMenu doc={doc} isOwner={isOwner} onRetry={onRetry} onDelete={onDelete} onEdit={onEdit} />
+        </div>
       </div>
-    </div>
+
+      <div className="flex flex-1 flex-col p-4">
+        <h2 className="truncate font-medium" title={doc.title}>
+          {doc.title}
+        </h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {[doc.page_count ? `${doc.page_count} pages` : null, formatBytes(doc.file_size_bytes), formatDate(doc.created_at)]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+
+        <div className="mt-3 flex-1">
+          <StatusLine doc={doc} />
+        </div>
+
+        <div className="mt-4 flex gap-2">
+          {ready ? (
+            <Button className="h-9 flex-1" onClick={() => onAsk(doc)}>
+              <MessageCircle /> Ask about this car
+            </Button>
+          ) : doc.status === "failed" && isOwner ? (
+            <Button variant="outline" className="h-9 flex-1" onClick={() => onRetry(doc)}>
+              <RotateCcw /> Retry
+            </Button>
+          ) : (
+            <Button variant="outline" className="h-9 flex-1" disabled>
+              {doc.status === "failed" ? "Unavailable" : "Getting ready…"}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="icon"
+            className="size-9"
+            aria-label={`Open ${doc.title} PDF`}
+            title="Open PDF"
+            onClick={() => window.open(`/api/documents/${doc.id}/file`, "_blank", "noopener")}
+          >
+            <ExternalLink />
+          </Button>
+        </div>
+      </div>
+    </article>
   );
 }
 
-function ModelBadge({ model, active }: { model: string | null; active: boolean }) {
-  if (!model) {
-    return (
-      <span className="inline-flex items-center rounded-md border border-dashed px-2 py-0.5 text-xs text-muted-foreground">
-        {active ? "Detecting…" : "Not set"}
-      </span>
-    );
-  }
+/** Brochure cover (page 1, rendered server-side); a branded placeholder until it loads or if it fails. */
+function Cover({ doc }: { doc: BrochureDocument }) {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+  // An image that finished loading before hydration never fires onLoad — check on mount.
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img?.complete) {
+      if (img.naturalWidth > 0) setLoaded(true);
+      else setFailed(true);
+    }
+  }, []);
   return (
-    <span className="inline-flex items-center rounded-md bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground">
-      {model}
-    </span>
+    <>
+      <div
+        aria-hidden
+        className={cn(
+          "absolute inset-0 grid place-items-center bg-[linear-gradient(135deg,oklch(0.3_0.08_255),oklch(0.45_0.12_245))] text-white transition-opacity",
+          loaded && !failed && "opacity-0",
+        )}
+      >
+        <div className="text-center">
+          <CarFront className="mx-auto size-10 opacity-80" />
+          <p className="mt-2 text-sm font-medium opacity-90">{doc.vehicle_model ?? "Hyundai"}</p>
+        </div>
+      </div>
+      {!failed && (
+        // eslint-disable-next-line @next/next/no-img-element -- same-origin API image; next/image adds nothing here
+        <img
+          ref={imgRef}
+          src={`/api/documents/${doc.id}/cover`}
+          alt={`${doc.vehicle_model ?? doc.title} brochure cover`}
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailed(true)}
+          className={cn(
+            "absolute inset-0 size-full object-cover object-[center_72%] transition-[opacity,transform] duration-500 group-hover:scale-[1.03] motion-reduce:transition-none",
+            loaded ? "opacity-100" : "opacity-0",
+          )}
+        />
+      )}
+    </>
   );
 }
 
-function StatusCell({ doc }: { doc: BrochureDocument }) {
+function StatusLine({ doc }: { doc: BrochureDocument }) {
   if (doc.status === "ready") {
     return (
-      <div className="space-y-0.5">
-        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-400">
-          <CheckCircle2 className="size-4" aria-hidden /> Ready
-        </span>
-        <p className="text-xs text-muted-foreground">{doc.chunk_count} passages indexed</p>
-      </div>
+      <p className="inline-flex items-center gap-1.5 text-sm text-emerald-700 dark:text-emerald-400">
+        <CheckCircle2 className="size-4" aria-hidden /> Ready to ask
+      </p>
     );
   }
   if (doc.status === "failed") {
     return (
-      <div className="max-w-xs space-y-0.5">
-        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-destructive">
-          <AlertTriangle className="size-4" aria-hidden /> Failed
-        </span>
-        {doc.status_message && <p className="text-xs text-muted-foreground">{doc.status_message}</p>}
+      <div className="text-sm">
+        <p className="inline-flex items-center gap-1.5 font-medium text-destructive">
+          <AlertTriangle className="size-4" aria-hidden /> Couldn&apos;t be read
+        </p>
+        {doc.status_message && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{doc.status_message}</p>}
       </div>
     );
   }
-
   const total = doc.page_count ?? 0;
   const pct = total ? Math.round((doc.pages_processed / total) * 100) : 0;
-  const queued = doc.status === "uploaded";
   return (
-    <div className="w-full max-w-56 space-y-1.5">
-      <span className="inline-flex items-center gap-1.5 text-sm font-medium text-primary">
-        {queued ? <Clock className="size-4" aria-hidden /> : <Loader2 className="size-4 animate-spin" aria-hidden />}
-        {queued ? "Queued" : total ? `Processing · ${doc.pages_processed}/${total} pages` : "Processing"}
-      </span>
+    <div className="space-y-1.5">
+      <p className="inline-flex items-center gap-1.5 text-sm font-medium text-primary">
+        {doc.status === "uploaded" ? <Clock className="size-4" aria-hidden /> : <Loader2 className="size-4 animate-spin" aria-hidden />}
+        {total ? `Reading pages · ${doc.pages_processed}/${total}` : "Preparing brochure"}
+      </p>
       <div
         className="h-1.5 overflow-hidden rounded-full bg-muted"
         role="progressbar"
@@ -302,12 +383,12 @@ function StatusCell({ doc }: { doc: BrochureDocument }) {
           style={total ? { width: `${Math.max(4, pct)}%` } : undefined}
         />
       </div>
-      {doc.status_message && <p className="text-xs text-muted-foreground">{doc.status_message}</p>}
+      <p className="text-xs text-muted-foreground">Usually takes 3–6 minutes</p>
     </div>
   );
 }
 
-function RowActions({
+function CardMenu({
   doc,
   isOwner,
   onRetry,
@@ -320,33 +401,34 @@ function RowActions({
   onDelete: (d: BrochureDocument) => void;
   onEdit: (d: BrochureDocument) => void;
 }) {
+  if (!isOwner) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${doc.title}`} />}
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="bg-white/85 text-slate-900 shadow-sm backdrop-blur hover:bg-white"
+            aria-label={`Manage ${doc.title}`}
+          />
+        }
       >
         <MoreHorizontal />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuItem onClick={() => window.open(`/api/documents/${doc.id}/file`, "_blank", "noopener")}>
-          <ExternalLink /> Open PDF
+        <DropdownMenuItem onClick={() => onEdit(doc)}>
+          <Pencil /> Change model
         </DropdownMenuItem>
-        {isOwner && (
-          <>
-            <DropdownMenuItem onClick={() => onEdit(doc)}>
-              <Pencil /> Change model
-            </DropdownMenuItem>
-            {doc.status === "failed" && (
-              <DropdownMenuItem onClick={() => onRetry(doc)}>
-                <RotateCcw /> Retry processing
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={() => onDelete(doc)}>
-              <Trash2 /> Delete
-            </DropdownMenuItem>
-          </>
+        {doc.status === "failed" && (
+          <DropdownMenuItem onClick={() => onRetry(doc)}>
+            <RotateCcw /> Retry processing
+          </DropdownMenuItem>
         )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onClick={() => onDelete(doc)}>
+          <Trash2 /> Delete
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -354,14 +436,14 @@ function RowActions({
 
 function EmptyState({ onUpload }: { onUpload: () => void }) {
   return (
-    <div className="mt-6 flex flex-col items-center rounded-xl border border-dashed px-6 py-16 text-center">
-      <span className="grid size-12 place-items-center rounded-full bg-accent text-accent-foreground">
-        <FileText className="size-6" aria-hidden />
+    <div className="mt-8 flex flex-col items-center rounded-2xl border border-dashed px-6 py-16 text-center">
+      <span className="grid size-14 place-items-center rounded-2xl bg-accent text-accent-foreground">
+        <CarFront className="size-7" aria-hidden />
       </span>
       <h2 className="mt-4 text-lg font-semibold">No brochures yet</h2>
       <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-        Upload official Hyundai PDF brochures — for example the Alcazar, Creta, i20 and Aura — so the assistant has
-        something to answer from.
+        Upload official Hyundai PDF brochures, such as the Alcazar, Creta, i20 and Aura, and the assistant will be
+        ready to compare them.
       </p>
       <Button onClick={onUpload} className="mt-6 h-9">
         <Upload /> Upload your first brochure
