@@ -20,8 +20,8 @@ let r = await call("/auth/v1/settings", PUB);
 ok(r.status === 200, "Publishable key accepted by Auth", `HTTP ${r.status}`);
 if (r.status === 200) {
   ok(r.body?.external?.email === true, "Email sign-in enabled");
-  ok(r.body?.mailer_autoconfirm === true, "Email confirmation turned OFF (reviewers can sign up instantly)",
-    r.body?.mailer_autoconfirm ? "" : "still ON");
+  // Informational only: the app creates accounts already confirmed, so this setting doesn't matter.
+  console.log(`ℹ Dashboard "Confirm email" is ${r.body?.mailer_autoconfirm ? "off" : "on"} (not needed — sign-up confirms accounts itself)`);
   ok(r.body?.disable_signup === false, "Sign-ups allowed");
 }
 
