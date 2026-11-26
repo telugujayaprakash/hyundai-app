@@ -13,7 +13,6 @@ An AI automotive consultant for Hyundai cars, built on **retrieval-augmented gen
 ---
 
 ## Contents
-
 - [Features](#features)
 - [What you can ask](#what-you-can-ask)
 - [Tech stack](#tech-stack)
