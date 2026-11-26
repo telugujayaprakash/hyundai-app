@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { safeNextPath } from "@/lib/auth/redirect";
 
 export type AuthFormState = {
@@ -88,28 +89,58 @@ export async function signUp(_prev: AuthFormState, formData: FormData): Promise<
     return { fieldErrors: fieldErrorsFrom(parsed.error), email: String(raw.email ?? "") };
   }
 
-  const h = await headers();
-  const origin = h.get("origin") ?? `https://${h.get("host")}`;
+  const { email, password } = parsed.data;
 
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.signUp({
-    email: parsed.data.email,
-    password: parsed.data.password,
-    options: { emailRedirectTo: `${origin}/auth/callback?next=/chat` },
-  });
-  if (error) {
-    return { error: friendlyAuthError(error.message, error.code), email: parsed.data.email };
+  const h = await headers();
+  const ip = (h.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
+  if (!allowSignUp(ip)) {
+    return { error: "Too many accounts created from this network. Please try again later.", email };
   }
 
-  // With "Confirm email" off, Supabase signs the user in immediately.
-  if (data.session) redirect("/chat");
+  // No email verification: the account is created already confirmed (server-side, with the
+  // secret key), so the person can sign in immediately. This works whatever the Supabase
+  // dashboard's "Confirm email" setting is.
+  const { error: createError } = await createAdminClient().auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+  });
+  if (createError) {
+    const code = createError.code ?? "";
+    if (code === "email_exists" || code === "user_already_exists" || /already been registered|already exists/i.test(createError.message)) {
+      return { error: "An account with this email already exists. Sign in instead.", email };
+    }
+    if (code === "weak_password") return { error: "That password is too weak. Try a longer one.", email };
+    console.error("[signUp] createUser failed:", createError.code, createError.message);
+    return { error: "Couldn't create the account. Please try again.", email };
+  }
 
-  // With it on, there's no session yet. Supabase also returns no session (and no error)
-  // for an email that is already registered, so the message covers both cases.
-  return {
-    message: `If ${parsed.data.email} isn't already registered, we've sent a confirmation link to it. Open the link to finish creating your account.`,
-    email: parsed.data.email,
-  };
+  // Sign in right away so the session cookie is set for this browser.
+  const supabase = await createClient();
+  const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+  if (signInError) {
+    return { error: "Your account was created. Please sign in.", email };
+  }
+  redirect("/chat");
+}
+
+// ── Basic sign-up throttle ───────────────────────────────────────────────────
+// Creating confirmed users skips Supabase's email step, so cap sign-ups per IP.
+// In-memory per server instance: a speed bump against scripts, not a hard limit.
+const SIGNUP_WINDOW_MS = 10 * 60_000;
+const SIGNUPS_PER_WINDOW = 5;
+const signUpLog = new Map<string, number[]>();
+
+function allowSignUp(ip: string): boolean {
+  const now = Date.now();
+  const recent = (signUpLog.get(ip) ?? []).filter((t) => now - t < SIGNUP_WINDOW_MS);
+  if (recent.length >= SIGNUPS_PER_WINDOW) {
+    signUpLog.set(ip, recent);
+    return false;
+  }
+  recent.push(now);
+  signUpLog.set(ip, recent);
+  return true;
 }
 
 export async function signOut() {
